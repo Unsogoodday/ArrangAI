@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "arrangai"
-version = "0.1.0"
+version = "0.2.0"
 description = "Explainable MusicXML voice analysis and classical-guitar ensemble arrangement"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -17,4 +17,3 @@ arrangai = "arrangai.cli:main"
 
 [tool.setuptools]
 packages = ["arrangai"]
-

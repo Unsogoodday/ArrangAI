@@ -1,49 +1,91 @@
-# MVP 구조와 확장 순서
+# ArrangAI 0.2 구조
 
 ## 파이프라인
 
 ```mermaid
 flowchart LR
-    A["PDF 또는 MuseScore"] --> B["MusicXML"]
-    B --> C["시간축·음높이 파싱"]
-    C --> D["트랙 특징 추출"]
-    D --> E["melody / bass / inner / harmony"]
-    E --> F["기타 파트 배정"]
-    F --> G["명령 기반 변환"]
-    G --> H["MusicXML + 분석 JSON"]
-    H --> I["MuseScore 검토"]
+    A["MusicXML"] --> B["Stable source events"]
+    B --> C["Voice-stream tracing"]
+    C --> D["Role candidates"]
+    D --> E["Arrangement IR"]
+    E --> F["Stream-level assignment"]
+    F --> G["Scoped commands"]
+    G --> H["Validation"]
+    H --> I["MusicXML + provenance JSON"]
 ```
 
-`arrangai/musicxml.py`는 파일 형식과 시간축을, `analyze.py`는 성부 역할을,
-`arrange.py`는 기타 수와 음역 제약을, `commands.py`는 사용자 명령을
-담당합니다. 이 경계를 유지하면 분류 모델이나 LLM을 교체해도 MusicXML
-입출력과 파트 배정 테스트를 그대로 재사용할 수 있습니다.
+- `musicxml.py`: MusicXML 시간축과 안정적 source ID
+- `analyze.py`: 음표 연결 비용과 stream 단위 역할 후보
+- `ir.py`: 출력 전 검사 가능한 Arrangement IR
+- `arrange.py`: stream 연속성을 보존하는 기본 기타 배정
+- `commands.py`: 범위가 명시된 pure-function형 수정
+- `validation.py`: 원본 보존과 기타 파트 통계
+- `report.py`: IR, 자동 판단, 명령 diff, validation 직렬화
+- `cli.py`: inspect/analyze/arrange/validate/explain 워크플로
 
-## 왜 1차 분류에 LLM을 직접 쓰지 않는가
+## Voice stream
 
-음표 수백 개를 텍스트로 직렬화하여 LLM이 새 악보를 만들게 하면 박자 합,
-tie, voice, 마디 경계 오류를 찾기 어렵습니다. MVP에서는 다음 신호를
-결정론적으로 계산합니다.
+각 onset에서 아직 끝나지 않은 stream은 제외하고, 다음 비용을 낮은 순서로
+연결합니다.
 
-- `part + staff + voice` 단위의 평균 음높이
-- 같은 onset에서 최고음/최저음이 되는 비율
-- 같은 트랙에서 동시에 울리는 음의 비율
-- 각 onset의 국소 최고음/최저음
+- 이전 음과의 음정 거리
+- 이전 음 끝과 현재 onset 사이의 간격
+- 동일 part/staff/voice 여부
+- 초기 역할 후보의 호환성
+- tie로 연결되는 동일 pitch
+- 긴 쉼표 이후 재진입
 
-LLM은 이 분석 결과와 요약된 프레이즈를 받아 “8–16마디는 Guitar 2가
-주선율” 같은 고수준 변경을 구조화 명령으로 반환하는 역할이 적합합니다.
+한 onset에서 한 stream에는 하나의 음만 들어갑니다. MusicXML 한 voice에
+화음이 있으면 각 수평 음형이 별도 stream 후보가 됩니다. 모든 선택은 정렬된
+입력과 고정 가중치를 사용하므로 결정적입니다.
 
-## 다음 구현 우선순위
+초기 음표별 역할은 수직 최고·최저음과 source track 특징으로 후보 확률을
+만들 때만 사용합니다. 최종 역할은 stream 전체의 duration-weighted 후보를
+집계하여 정하며, 같은 stream 안에서 음표마다 역할이 바뀌지 않습니다.
 
-1. MuseScore 실악보 10–20개로 성부 라벨 정답 데이터 구축
-2. 마디/프레이즈 단위 역할 전환과 보이스 크로싱 처리
-3. 구조화 명령 스키마(JSON)와 선택 범위(마디, 프레이즈) 추가
-4. 음역뿐 아니라 최대 동시음, 도약, 지속음 충돌 비용으로 파트 배정 최적화
-5. 표준튜닝의 `(string, fret, position)` 후보 생성
-6. 손가락 이동 비용을 이용한 동적계획법 운지 선택
-7. 검토 UI에서 역할·배정·운지를 사람이 수정하고 그 결과를 학습 데이터로 저장
+## 불변 조건
 
-운지 학습은 음표마다 하나의 정답이 있는 문제가 아닙니다. 연주자 수준,
-앞뒤 음, 음색 의도에 따라 여러 정답이 있으므로, 초기에는 “가능한 후보
-생성 + 비용 함수 + 사람의 선택 저장” 방식이 지도학습보다 데이터 효율적입니다.
+- 원본 event의 onset과 duration은 수정 명령으로 바꾸지 않습니다.
+- 원본 event는 안정적 `source_note_id`로 한 번만 나타나야 합니다.
+- 새 event는 `generated`, `generation_type`, source reference,
+  transformation을 가져야 합니다.
+- 모든 pitch/part 변경은 command diff와 event history에 동시에 남습니다.
+- MusicXML 직렬화 전에 내부 validation을 통과할 수 있어야 합니다.
 
+명시적 rest의 그래픽 표기는 출력 시 재구성됩니다. 원본 event의 timing으로
+침묵 구간은 보존하지만 rest 병합·분할 모양 자체는 현재 정본으로 간주하지
+않으며 validation에 이를 기록합니다.
+
+## 현재 배정과 Phase 2 경계
+
+0.2의 배정은 비용 최적화가 아닙니다. melody stream은 Guitar 1, bass
+stream은 마지막 Guitar, 나머지 stream은 평균 음역 순으로 중간 Guitar에
+배정합니다. onset 단위 순환 대신 stream 단위로 배정하므로 불필요한 파트
+이동은 막지만, 도약·음역 교차·밀도까지 전역 최적화하지는 않습니다.
+
+Phase 2에서는 동일 IR 위에 다음을 추가합니다.
+
+1. 기타별 도약, 평균 음역, crossing, polyphony, density 비용
+2. 기존 onset grid만 사용하는 root reinforcement
+3. 긴 쉼표·긴 음가·slur·반복을 이용한 phrase boundary 후보
+4. phrase 단위 melody alternation
+5. 반복 구간 ID와 반복 회차별 scope
+6. 데이터 파일 기반 trio/quartet profile
+
+## 실제 피아노곡에서 예상되는 한계
+
+- 빠른 반복 아르페지오는 수평 성부가 아니라 화음 분산인데도 여러 stream으로
+  추적될 수 있습니다.
+- 페달로 지속되는 음은 MusicXML tie/voice 표기에 따라 실제 청각적 지속과
+  모델의 duration이 달라질 수 있습니다.
+- 교차하는 양손 음형은 pitch continuity가 비슷하면 stream identity가
+  바뀔 수 있습니다.
+- 반복구가 다른 보표·voice 번호로 다시 기보되면 새 stream으로 과분할될 수
+  있습니다.
+- 한 피아노 손의 넓은 화음을 여러 기타에 배치할 때 현재 fallback은 실제
+  왼손 운지나 현 중복을 평가하지 않습니다.
+- 빠른 내성은 한 기타에 4음 이하라도 연주 불가능한 도약을 만들 수 있습니다.
+
+따라서 실제 악보 검증에서는 먼저 `inspect --voices`로 stream 과분할/오결합을
+찾고, `voice_stream_id` 범위 이동으로 정정한 뒤 MusicXML을 검토하는 순서가
+안전합니다.

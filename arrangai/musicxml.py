@@ -542,7 +542,7 @@ def arrangement_to_element(arrangement: Arrangement) -> ET.Element:
 
     work = ET.SubElement(root, "work")
     ET.SubElement(work, "work-title").text = (
-        f"{arrangement.source.title} — guitar ensemble"
+        f"{arrangement.source.title} - guitar ensemble"
     )
     identification = ET.SubElement(root, "identification")
     if arrangement.source.composer:
@@ -550,7 +550,7 @@ def arrangement_to_element(arrangement: Arrangement) -> ET.Element:
             identification, "creator", type="composer"
         ).text = arrangement.source.composer
     encoding = ET.SubElement(identification, "encoding")
-    ET.SubElement(encoding, "software").text = "ArrangAI 0.1"
+    ET.SubElement(encoding, "software").text = "ArrangAI 0.2"
 
     part_list = ET.SubElement(root, "part-list")
     for guitar in range(1, arrangement.guitar_count + 1):
