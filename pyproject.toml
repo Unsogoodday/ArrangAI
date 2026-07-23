@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "arrangai"
+version = "0.1.0"
+description = "Explainable MusicXML voice analysis and classical-guitar ensemble arrangement"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "ArrangAI contributors" }]
+dependencies = []
+
+[project.scripts]
+arrangai = "arrangai.cli:main"
+
+[tool.setuptools]
+packages = ["arrangai"]
+
